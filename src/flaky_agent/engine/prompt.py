@@ -102,7 +102,10 @@ Issue when there is no more specific stage.
 3. Label what happened, not a keyword. An OutOfMemoryError injected on purpose by a test, or \
 a connection refused to localhost (a local server that wasn't ready yet), is not what it \
 looks like. Check the host of a failed connection first.
-4. Choose the action listed with the root cause. Earlier job outcomes are context. An \
+4. A clear code or configuration defect uses is_flaky="not_flaky", category="Genuine \
+Failure", root_cause="" and action="Fix the Code". Put the diagnostic name in the \
+justification. For other failure categories choose an action listed with the root cause. \
+A not_flaky verdict cannot recommend a plain Rerun. Earlier job outcomes are context. An \
 empty or partial history cannot establish whether the failure is intermittent.
 5. Errors are asymmetric: saying "flaky" when the failure is real sends a developer away \
 from a real bug. When the evidence is weak or the extract is not enough, set is_flaky to \
