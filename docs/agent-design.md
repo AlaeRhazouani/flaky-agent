@@ -90,8 +90,9 @@ lower to "uncertain" instead (context doc, section 5).
 
 ### D6 — One repair round, then fail loudly
 
-The validator checks the output fields and matches quotations to the log extract. For
-invalid JSON or a rejected verdict, the client sends the violations back for one correction.
+The model cites original log line numbers. The engine retrieves the corresponding quotes
+from the extract and validates the output. For invalid JSON or a rejected verdict, the
+client sends the violations back for one correction.
 In the batch run (`prelabel.py`), a second rejection is recorded as an error row and the
 run continues.
 

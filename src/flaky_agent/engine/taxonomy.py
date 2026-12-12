@@ -148,7 +148,7 @@ def allowed_actions(category: str, root_cause: str) -> tuple[str, ...]:
     return cause.actions if cause else cat.fallback_actions
 
 
-def check(verdict: dict, *, log_lines: set[str] | None = None) -> list[str]:
+def check(verdict: dict, *, log_lines: dict[int, str] | None = None) -> list[str]:
     """Every rule a verdict violates, empty when it is valid. `verdict` is the JSON the
     model returns (see prompt.py); `root_cause` and `note` may be empty strings."""
     schema = {
@@ -205,6 +205,6 @@ def check(verdict: dict, *, log_lines: set[str] | None = None) -> list[str]:
             or not item["quote"].strip()
         ):
             errors.append("each evidence item must contain a positive line and a nonempty quote")
-        elif log_lines is not None and f"{item['line']:>7}  {item['quote']}" not in log_lines:
+        elif log_lines is not None and log_lines.get(item["line"]) != item["quote"]:
             errors.append(f"evidence at line {item['line']} does not match the log extract")
     return errors

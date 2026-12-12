@@ -47,17 +47,28 @@ def parse_verdict(text: str) -> dict:
         raise DiagnosisError(f"reply is not valid JSON: {exc}: {text[:200]!r}") from exc
 
 
-def _validate_reply(text: str, log_lines: set[str]) -> tuple[dict, list[str]]:
+def _validate_reply(text: str, log_lines: dict[int, str]) -> tuple[dict, list[str]]:
     try:
         verdict = parse_verdict(text)
     except DiagnosisError as exc:
         return {}, [str(exc)]
+    evidence = verdict.get("evidence")
+    if isinstance(evidence, list):
+        for item in evidence:
+            if isinstance(item, dict) and item.keys() == {"line"}:
+                number = item["line"]
+                if type(number) is int and number in log_lines:
+                    item["quote"] = log_lines[number]
     return verdict, check(verdict, log_lines=log_lines)
 
 
 def diagnose(store: Store, client: LLMClient, case: Case) -> Diagnosis:
     reduced_log = reduce_log(case.log, failed_step_windows=case.failed_step_windows)
-    log_lines = set(reduced_log.splitlines())
+    log_lines = {}
+    for row in reduced_log.splitlines():
+        number, _, quote = row.lstrip().partition("  ")
+        if number.isdecimal():
+            log_lines[int(number)] = quote
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt(case, reduced_log)},

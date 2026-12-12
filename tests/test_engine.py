@@ -287,6 +287,7 @@ def test_parse_verdict_tolerates_fences():
          "does not match the log extract"),
         (json.dumps({**VERDICT, "evidence": [{"line": 999, "quote": "[ERROR] Missing"}]}),
          "does not match the log extract"),
+        (json.dumps({**VERDICT, "evidence": [{"line": 999}]}), "each evidence item"),
     ],
 )
 def test_diagnose_repairs_one_invalid_round(store_case, first_reply, violation):
@@ -310,6 +311,21 @@ def test_diagnose_repairs_one_invalid_round(store_case, first_reply, violation):
     assert "run 2, attempt 1: success" in calls[0][-1]["content"]
     assert result.usage.prompt_tokens == 200  # both calls counted (RQ4)
     assert result.usage.completion_tokens == 100
+
+
+def test_diagnose_resolves_numbered_citations_from_the_log(store_case):
+    case, store = store_case
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return llm_reply(json.dumps({**VERDICT, "evidence": [{"line": 3}]}))
+
+    client = LLMClient("fake/model", api_key="k", transport=httpx.MockTransport(handler))
+    try:
+        result = diagnose(store, client, case)
+    finally:
+        client.close()
+    assert result.verdict["evidence"] == VERDICT["evidence"]
+    assert result.usage.prompt_tokens == 100
 
 
 def test_diagnose_gives_up_after_one_repair(store_case):

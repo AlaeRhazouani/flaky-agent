@@ -30,7 +30,7 @@ CATEGORY_GLOSS = {
     "Concurrency Issue":
         "threads or tasks interfered on a shared resource (locks, collections) outside tests",
     "Compilation Error":
-        "failed during the compilation stage",
+        "failed to compile with an environmental cause listed for this category",
     "Execution Crash":
         "a process failed to start or stopped abruptly (Killed, exit 137, runner crashed)",
     "File System Interaction Error":
@@ -55,7 +55,8 @@ CATEGORY_GLOSS = {
     "Flaky Test":
         "a test failed and the same test passed on another attempt of the same commit",
     "Genuine Failure":
-        "the failure comes from a defect in the commit itself; a rerun fails the same way",
+        "a concrete code or configuration defect explains the failure, such as a compiler "
+        "diagnostic about changed code; leave the root cause empty and explain the defect",
     "Other":
         "nothing above fits; describe the failure in the note",
 }
@@ -92,11 +93,12 @@ and recommend an action.
 1. Start from the end: find what failed the build (BUILD FAILURE, <<< FAILURE!, the last \
 ##[error]), then read the FIRST error of that failing test or step. Later errors are usually \
 consequences. Earlier errors can be expected exceptions logged by tests that passed.
-2. The stage wins over the cause: if the failure happened inside a named stage (resolving \
-dependencies, compiling, static analysis, running tests, a git operation, cache save/restore, \
-a run: script, a third-party action), the category is that stage and the environmental reason \
-is the root cause. Only when no stage applies is the category the cause itself (Memory Limit, \
-Execution Crash, API Service Unavailable, Network Issue).
+2. A concrete defect supported by the log or diff is a Genuine Failure, even when it \
+appears in a named stage. For an environmental failure, prefer the named stage, such as \
+dependency resolution or compilation, over the environmental cause. Select only a root \
+cause listed under the chosen category. When none applies, use an empty root cause and \
+put the technical detail in justification. Use category-level labels such as Network \
+Issue when there is no more specific stage.
 3. Label what happened, not a keyword. An OutOfMemoryError injected on purpose by a test, or \
 a connection refused to localhost (a local server that wasn't ready yet), is not what it \
 looks like. Check the host of a failed connection first.
@@ -106,9 +108,9 @@ empty or partial history cannot establish whether the failure is intermittent.
 from a real bug. When the evidence is weak or the extract is not enough, set is_flaky to \
 "uncertain", give your best category and action anyway, set uncertain to true, and say why \
 in note. Never guess confidently.
-6. Evidence: cite the real line numbers of the extract and copy the text after the line \
-number exactly. Cite at least one line for a decisive verdict. An uncertain verdict may \
-have an empty evidence list when no relevant line is available.
+6. Evidence: give only the numbers shown at the start of relevant log lines. The caller \
+retrieves their text. Cite at least one line for a decisive verdict. An uncertain verdict \
+may have an empty evidence list when no relevant line is available.
 
 ## Output
 
@@ -119,7 +121,7 @@ Respond with ONLY one JSON object, no markdown fences, no other text, with exact
   "root_cause": "<a root cause listed under that category, or "">",
   "action": "<an action allowed for that category and root cause>",
   "justification": "<2-4 sentences: what failed, the evidence, why this category>",
-  "evidence": [{{"line": <int>, "quote": "<exact log line>"}}],
+  "evidence": [{{"line": <int>}}],
   "uncertain": true | false,
   "note": "<why you hesitated, or "">"
 }}"""
