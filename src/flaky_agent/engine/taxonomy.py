@@ -191,6 +191,12 @@ def check(verdict: dict, *, log_lines: dict[int, str] | None = None) -> list[str
         errors.append("Genuine Failure cannot have a flaky verdict")
     if category == "Flaky Test" and verdict["is_flaky"] == NOT_FLAKY:
         errors.append("Flaky Test cannot have a not_flaky verdict")
+    if verdict["is_flaky"] == NOT_FLAKY and action == "Rerun":
+        errors.append(
+            "not_flaky cannot recommend a plain Rerun. For a concrete code defect use "
+            "Genuine Failure, an empty root_cause, and Fix the Code. For a persistent "
+            "external cause use its specific corrective action."
+        )
     if verdict["is_flaky"] == UNCERTAIN and not verdict["uncertain"]:
         errors.append("an uncertain verdict must set uncertain to true")
     if not verdict["evidence"] and verdict["is_flaky"] != UNCERTAIN:

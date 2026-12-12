@@ -88,6 +88,8 @@ def test_check_rejects(change, broken):
         ({"category": []}, "category must be a str"),
         ({"category": "Genuine Failure", "root_cause": "", "action": "Fix the Code"},
          "cannot have a flaky verdict"),
+        ({"is_flaky": "not_flaky", "category": "Compilation Error", "root_cause": ""},
+         "not_flaky cannot recommend a plain Rerun"),
     ],
 )
 def test_check_rejects_invalid_evidence_or_schema(change, broken):
