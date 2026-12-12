@@ -188,6 +188,25 @@ class Store:
             return None
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def prior_job_attempts(
+        self, job: sqlite3.Row, workflow_id: int, *, limit: int
+    ) -> list[sqlite3.Row]:
+        """Comparable job outcomes available when the target job finished."""
+        return self.conn.execute(
+            """
+            SELECT j.run_id, j.run_attempt, j.conclusion, j.completed_at
+            FROM jobs AS j
+            JOIN runs AS r ON r.repo = j.repo AND r.run_id = j.run_id
+            WHERE j.repo = ? AND r.workflow_id = ? AND j.name = ?
+              AND j.run_id <> ?
+              AND julianday(j.completed_at) < julianday(?)
+              AND j.conclusion IN ('success', 'failure', 'timed_out')
+            ORDER BY julianday(j.completed_at) DESC, j.job_id DESC
+            LIMIT ?
+            """,
+            (job["repo"], workflow_id, job["name"], job["run_id"], job["completed_at"], limit),
+        ).fetchall()
+
     def jobs_by_attempt(self) -> list[sqlite3.Row]:
         """All jobs, ordered so that each (repo, run, job name) lists its attempts in order."""
         return self.conn.execute(

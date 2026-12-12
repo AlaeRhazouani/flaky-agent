@@ -62,7 +62,7 @@ uv run flaky-crawl --projects config/projects.txt              # daily, 30-day l
 
 ## Agent (Block 3, v0)
 
-One LLM call per job: deterministic log extract + commit diff + attempt history in, strict-JSON verdict out (`is_flaky`, category, root cause, action, justification with quoted log lines). Design decisions and their reasons: [`docs/agent-design.md`](docs/agent-design.md).
+One LLM call per job: numbered log extract + commit diff + prior comparable job outcomes in, strict-JSON verdict out (`is_flaky`, category, root cause, action, justification with quoted log lines). Design decisions and their reasons: [`docs/agent-design.md`](docs/agent-design.md).
 
 ```bash
 cp .env.example .env          # fill LLM_API_KEY and LLM_MODEL (any OpenAI-compatible API)

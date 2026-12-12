@@ -7,6 +7,7 @@ client is real, the endpoint returns canned chat-completions JSON.
 import csv
 import json
 import re
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -78,6 +79,26 @@ def test_check_rejects(change, broken):
     assert any(broken in e for e in check(verdict))
 
 
+@pytest.mark.parametrize(
+    ("change", "broken"),
+    [
+        ({"evidence": []}, "must cite"),
+        ({"evidence": "missing"}, "evidence must be a list"),
+        ({"evidence": [{"line": True, "quote": "error"}]}, "positive line"),
+        ({"category": []}, "category must be a str"),
+        ({"category": "Genuine Failure", "root_cause": "", "action": "Fix the Code"},
+         "cannot have a flaky verdict"),
+    ],
+)
+def test_check_rejects_invalid_evidence_or_schema(change, broken):
+    assert any(broken in error for error in check({**VERDICT, **change}))
+
+
+def test_uncertain_verdict_can_have_no_evidence():
+    verdict = {**VERDICT, "is_flaky": "uncertain", "uncertain": True, "evidence": []}
+    assert check(verdict) == []
+
+
 def test_allowed_actions_come_from_the_guide():
     assert allowed_actions("External Environment Inconsistency", "Authentication Failure") == (
         "Refresh Token",
@@ -106,6 +127,30 @@ def test_reduce_without_known_errors_keeps_the_tail():
     assert "plain line 100" not in out  # the tail starts at 101
 
 
+def test_reduce_prefers_the_failed_step_over_earlier_errors_and_cleanup():
+    early = ["2026-10-01T10:00:00Z [ERROR] expected test noise"] * 20
+    cause = "2026-10-01T10:15:10.456Z [ERROR] Could not transfer demo artifact"
+    cleanup = ["2026-10-01T10:21:00Z [ERROR] cleanup warning"] * 50
+    log = "\n".join([*early, *(["normal progress"] * 90), cause,
+                     *(["normal progress"] * 90), *cleanup])
+    window = (datetime(2026, 10, 1, 10, 15, tzinfo=UTC),
+              datetime(2026, 10, 1, 10, 16, tzinfo=UTC))
+
+    extract = reduce_log(log, failed_step_windows=[window])
+
+    assert "    111  [ERROR] Could not transfer demo artifact" in extract
+    assert "expected test noise" not in extract
+    assert "cleanup warning" in extract  # the final lines are still available
+
+
+def test_reduce_considers_late_errors_when_step_times_are_unavailable():
+    lines = ["[ERROR] expected test noise"] * 20
+    lines += ["normal progress"] * 100
+    lines += ["[ERROR] Could not transfer demo artifact"]
+    lines += ["normal cleanup"] * 100
+    assert "Could not transfer demo artifact" in reduce_log("\n".join(lines))
+
+
 def test_reduce_caps_and_truncates():
     long_line = "2026-01-01T00:00:00Z ##[error] " + "x" * 500
     log = "\n".join([long_line] * 1000)
@@ -126,13 +171,17 @@ def test_system_prompt_lists_every_category():
     assert "uncertain" in SYSTEM_PROMPT and "line numbers" in SYSTEM_PROMPT
 
 
-def test_user_prompt_holds_the_whole_case(store_case):
+def test_user_prompt_only_includes_history_available_at_failure(store_case):
     case, _ = store_case
     text = user_prompt(case, reduce_log(case.log))
     assert f"{REPO} — job 10 [build]" in text
     assert "Failed steps: Build" in text
-    assert "attempt 1: failure" in text and "attempt 2: success" in text
-    assert "1 rerun(s)" in text
+    assert "run 2, attempt 1: success" in text
+    assert "attempt 2: success" not in text
+    assert "run 3," not in text
+    assert "run 4," not in text
+    assert "run 5," not in text
+    assert "rerun(s)" not in text
     assert "src/A.java (modified, +3/-1)" in text
     assert "Could not transfer artifact" in text
 
@@ -146,7 +195,8 @@ def store_case(tmp_path):
     failed = base_job(10, 1, 1, "build", "failure") | {
         "head_sha": SHA,
         "steps": [
-            {"name": "Build", "conclusion": "failure"},
+            {"name": "Build", "conclusion": "failure",
+             "started_at": "2026-07-31T19:48:23Z", "completed_at": "2026-07-31T19:48:26Z"},
             {"name": "Post", "conclusion": "success"},
         ],
         "created_at": "2026-10-01T10:00:00Z",
@@ -160,6 +210,25 @@ def store_case(tmp_path):
     store.upsert_run(REPO, base_run(1, 2, "success", sha=SHA))
     store.upsert_job(REPO, failed, "ok")
     store.upsert_job(REPO, passed, None)
+    # Same workflow and job, already completed when the target job failed.
+    store.upsert_run(REPO, base_run(2, 1, "success"))
+    store.upsert_job(REPO, base_job(20, 2, 1, "build", "success") | {
+        "completed_at": "2026-09-30T10:00:00Z",
+    }, None)
+    # Same workflow and job, but a different run that finished later.
+    store.upsert_run(REPO, base_run(3, 1, "success"))
+    store.upsert_job(REPO, base_job(30, 3, 1, "build", "success") | {
+        "completed_at": "2026-10-01T10:40:00Z",
+    }, None)
+    # Same name in a different workflow, and a different name in the same workflow.
+    store.upsert_run(REPO, base_run(4, 1, "success") | {"workflow_id": 8})
+    store.upsert_job(REPO, base_job(40, 4, 1, "build", "success") | {
+        "completed_at": "2026-09-30T10:00:00Z",
+    }, None)
+    store.upsert_run(REPO, base_run(5, 1, "success"))
+    store.upsert_job(REPO, base_job(50, 5, 1, "lint", "success") | {
+        "completed_at": "2026-09-30T10:00:00Z",
+    }, None)
     store.save_log(REPO, 10, LOG.encode())
     store.save_commit(REPO, SHA, {
         "sha": SHA,
@@ -173,9 +242,13 @@ def store_case(tmp_path):
 def test_load_case_assembles_the_evidence(store_case):
     case, store = store_case
     assert case.repo == REPO and case.attempt == 1
-    assert case.attempt_lines == ["attempt 1: failure", "attempt 2: success"]
+    assert case.history == ["run 2, attempt 1: success (2026-09-30T10:00:00Z)"]
     assert case.failed_steps == ["Build"]
-    assert case.rerun == {"delay_seconds": 1800.0, "total_reruns": 1, "reruns_before_success": 1}
+    assert case.failed_step_windows == (
+        (datetime(2026, 7, 31, 19, 48, 23, tzinfo=UTC),
+         datetime(2026, 7, 31, 19, 48, 27, tzinfo=UTC)),
+    )
+    assert [a["conclusion"] for a in store.attempts(REPO, 1, "build")] == ["failure", "success"]
     assert case.files[0]["filename"] == "src/A.java"
     assert "Could not transfer artifact" in case.log
     assert store.run(REPO, 1)["head_sha"] == SHA  # the run row is reachable for the agent
@@ -205,14 +278,24 @@ def test_parse_verdict_tolerates_fences():
     assert parse_verdict(f"Here you go:\n```json\n{json.dumps(VERDICT)}\n```\nDone.") == VERDICT
 
 
-def test_diagnose_repairs_one_invalid_round(store_case):
+@pytest.mark.parametrize(
+    ("first_reply", "violation"),
+    [
+        (json.dumps({**VERDICT, "category": "Nope"}), "unknown category"),
+        ('{"is_flaky":broken}', "not valid JSON"),
+        (json.dumps({**VERDICT, "evidence": [{"line": 3, "quote": "Invented"}]}),
+         "does not match the log extract"),
+        (json.dumps({**VERDICT, "evidence": [{"line": 999, "quote": "[ERROR] Missing"}]}),
+         "does not match the log extract"),
+    ],
+)
+def test_diagnose_repairs_one_invalid_round(store_case, first_reply, violation):
     case, store = store_case
     calls = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(json.loads(request.content)["messages"])
-        content = json.dumps({**VERDICT, "category": "Nope"}) if len(calls) == 1 \
-            else json.dumps(VERDICT)
+        content = first_reply if len(calls) == 1 else json.dumps(VERDICT)
         return llm_reply(content)
 
     client = LLMClient("fake/model", api_key="k", transport=httpx.MockTransport(handler))
@@ -222,23 +305,28 @@ def test_diagnose_repairs_one_invalid_round(store_case):
         client.close()
     assert result.verdict == VERDICT
     assert len(calls) == 2  # the invalid answer was sent back once for repair
-    assert "unknown category" in calls[1][-1]["content"]
+    assert violation in calls[1][-1]["content"]
+    assert "attempt 2: success" not in calls[0][-1]["content"]
+    assert "run 2, attempt 1: success" in calls[0][-1]["content"]
     assert result.usage.prompt_tokens == 200  # both calls counted (RQ4)
     assert result.usage.completion_tokens == 100
 
 
 def test_diagnose_gives_up_after_one_repair(store_case):
     case, store = store_case
+    calls = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
         return llm_reply("not json at all")
 
     client = LLMClient("fake/model", api_key="k", transport=httpx.MockTransport(handler))
     try:
-        with pytest.raises(DiagnosisError):
+        with pytest.raises(DiagnosisError, match="still invalid after repair"):
             diagnose(store, client, case)
     finally:
         client.close()
+    assert len(calls) == 2
 
 
 # --- prelabel batch ---------------------------------------------------------------

@@ -79,9 +79,9 @@ def _taxonomy_block() -> str:
 
 SYSTEM_PROMPT = f"""You diagnose a failed GitHub Actions job the way a careful DevOps \
 engineer reads a CI log. You get the log extract (with real line numbers), the commit diff \
-and the job's attempt history. You decide whether the failure is flaky — caused by the \
-environment, so the same commit can pass on a rerun — or real, name its category, root \
-cause, and the action that fixes it.
+and any earlier comparable job outcomes. You decide whether the failure is flaky — \
+the same commit may pass on another attempt — or real, name its category, root cause, \
+and recommend an action.
 
 ## Categories, root causes and the action each one calls for
 
@@ -100,14 +100,15 @@ Execution Crash, API Service Unavailable, Network Issue).
 3. Label what happened, not a keyword. An OutOfMemoryError injected on purpose by a test, or \
 a connection refused to localhost (a local server that wasn't ready yet), is not what it \
 looks like. Check the host of a failed connection first.
-4. The action is the one listed with the chosen root cause. Do NOT infer it from the attempt \
-history: the rerun delays and counts are context, not evidence.
+4. Choose the action listed with the root cause. Earlier job outcomes are context. An \
+empty or partial history cannot establish whether the failure is intermittent.
 5. Errors are asymmetric: saying "flaky" when the failure is real sends a developer away \
 from a real bug. When the evidence is weak or the extract is not enough, set is_flaky to \
 "uncertain", give your best category and action anyway, set uncertain to true, and say why \
 in note. Never guess confidently.
-6. Evidence: cite the real line numbers of the extract and copy each quoted line exactly, \
-character for character. A verdict with invented or paraphrased evidence is wrong.
+6. Evidence: cite the real line numbers of the extract and copy the text after the line \
+number exactly. Cite at least one line for a decisive verdict. An uncertain verdict may \
+have an empty evidence list when no relevant line is available.
 
 ## Output
 
@@ -145,21 +146,6 @@ def _diff_block(case: Case) -> str:
     return "\n".join(lines)
 
 
-def _rerun_block(case: Case) -> str:
-    r = case.rerun
-    if not r["total_reruns"]:
-        return "never rerun"
-    delay = (
-        f"first rerun {r['delay_seconds']:.0f}s after the failure"
-        if r["delay_seconds"] is not None else "rerun delay unknown"
-    )
-    success = (
-        f"passed after {r['reruns_before_success']} rerun(s)"
-        if r["reruns_before_success"] is not None else "never passed"
-    )
-    return f"{r['total_reruns']} rerun(s), {delay}, {success}"
-
-
 def user_prompt(case: Case, reduced_log: str) -> str:
     steps = ", ".join(case.failed_steps) or "none recorded"
     return f"""# Job
@@ -167,9 +153,8 @@ def user_prompt(case: Case, reduced_log: str) -> str:
 event {case.event or "?"}, branch {case.head_branch or "?"}
 Failed steps: {steps}
 
-# Attempts of this job (same commit)
-{chr(10).join(case.attempt_lines) or "only this attempt"}
-Reruns: {_rerun_block(case)}
+# Earlier comparable jobs (partial archive)
+{chr(10).join(case.history) or "no earlier job outcomes available"}
 
 # Commit diff
 {_diff_block(case)}

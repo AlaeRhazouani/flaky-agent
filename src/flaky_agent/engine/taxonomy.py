@@ -148,11 +148,25 @@ def allowed_actions(category: str, root_cause: str) -> tuple[str, ...]:
     return cause.actions if cause else cat.fallback_actions
 
 
-def check(verdict: dict) -> list[str]:
+def check(verdict: dict, *, log_lines: set[str] | None = None) -> list[str]:
     """Every rule a verdict violates, empty when it is valid. `verdict` is the JSON the
     model returns (see prompt.py); `root_cause` and `note` may be empty strings."""
-    errors: list[str] = []
-    if verdict.get("is_flaky") not in DECISIONS:
+    schema = {
+        "is_flaky": str, "category": str, "root_cause": str, "action": str,
+        "justification": str, "evidence": list, "uncertain": bool, "note": str,
+    }
+    errors = [
+        f"{key} must be a {expected.__name__}"
+        for key, expected in schema.items()
+        if not isinstance(verdict.get(key), expected)
+    ]
+    extra = verdict.keys() - schema.keys()
+    if extra:
+        errors.append(f"unexpected fields: {', '.join(sorted(extra))}")
+    if errors:
+        return errors
+
+    if verdict["is_flaky"] not in DECISIONS:
         errors.append(f"is_flaky must be one of {DECISIONS}, got {verdict.get('is_flaky')!r}")
     category = verdict.get("category")
     if category not in CATEGORIES:
@@ -171,6 +185,26 @@ def check(verdict: dict) -> list[str]:
             + (f" / {root_cause}" if root_cause else "")
             + f"; allowed: {list(allowed_actions(category, root_cause))}"
         )
-    if not str(verdict.get("justification", "")).strip():
+    if not verdict["justification"].strip():
         errors.append("justification is empty")
+    if category == "Genuine Failure" and verdict["is_flaky"] == FLAKY:
+        errors.append("Genuine Failure cannot have a flaky verdict")
+    if category == "Flaky Test" and verdict["is_flaky"] == NOT_FLAKY:
+        errors.append("Flaky Test cannot have a not_flaky verdict")
+    if verdict["is_flaky"] == UNCERTAIN and not verdict["uncertain"]:
+        errors.append("an uncertain verdict must set uncertain to true")
+    if not verdict["evidence"] and verdict["is_flaky"] != UNCERTAIN:
+        errors.append("a decisive verdict must cite at least one log line")
+    for item in verdict["evidence"]:
+        if (
+            not isinstance(item, dict)
+            or item.keys() != {"line", "quote"}
+            or type(item["line"]) is not int
+            or item["line"] < 1
+            or not isinstance(item["quote"], str)
+            or not item["quote"].strip()
+        ):
+            errors.append("each evidence item must contain a positive line and a nonempty quote")
+        elif log_lines is not None and f"{item['line']:>7}  {item['quote']}" not in log_lines:
+            errors.append(f"evidence at line {item['line']} does not match the log extract")
     return errors

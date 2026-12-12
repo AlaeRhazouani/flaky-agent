@@ -1,17 +1,17 @@
 """Deterministic log reducer: the error regions plus the end of the log, with line numbers.
 
-Kept deterministic on purpose: the same log always gives the same extract, so token counts
-are stable across runs (RQ4) and the single-pass diagnosis is reproducible. Line numbers in
-the extract are the real 1-based numbers of the full log, so the model can cite evidence and
-a human can check it with `flaky-show job <id>`.
+The same log and step metadata yield the same extract and a stable input size for RQ4.
+Lines retain their original 1-based numbers so the engine can verify quoted evidence.
 """
 
 from __future__ import annotations
 
-from flaky_agent.data.show import TIMESTAMP_RE, error_lines
+from collections.abc import Sequence
+from datetime import datetime
 
-MAX_ERROR_LINES = 60  # error lines to search for (the first ones matter; later ones echo them)
-ERROR_REGIONS = 8  # error lines around which context is kept
+from flaky_agent.data.show import ERROR_RE, TIMESTAMP_RE
+
+ERROR_REGIONS = 8  # keep early and late errors around the failing area
 CONTEXT = 3  # lines of context on each side of an error line
 TAIL = 40  # lines kept from the end: the build summary usually names the failing step
 MAX_LINES = 400  # hard cap on the extract, whatever the regions add up to
@@ -19,17 +19,40 @@ LINE_CAP = 300  # characters kept per line, as in flaky-show
 FALLBACK = 200  # when no line matches a known error format: keep this many last lines
 
 
-def reduce_log(log: str) -> str:
+def _error_anchors(
+    lines: list[str], failed_step_windows: Sequence[tuple[datetime, datetime]]
+) -> list[int]:
+    errors = []
+    failed_step_errors = []
+    for number, line in enumerate(lines, 1):
+        timestamp = TIMESTAMP_RE.match(line)
+        text = line[timestamp.end():] if timestamp else line
+        if not ERROR_RE.search(text):
+            continue
+        errors.append(number)
+        if not timestamp or not failed_step_windows:
+            continue
+        try:
+            time = datetime.fromisoformat(timestamp[0].strip().lstrip("\ufeff"))
+        except ValueError:
+            continue
+        if any(start <= time < end for start, end in failed_step_windows):
+            failed_step_errors.append(number)
+    relevant = failed_step_errors or errors
+    half = ERROR_REGIONS // 2
+    return sorted(set(relevant[:half] + relevant[-half:]))
+
+
+def reduce_log(
+    log: str, *, failed_step_windows: Sequence[tuple[datetime, datetime]] = ()
+) -> str:
     """The extract, rendered as `{line number}  {line}` blocks with omitted ranges marked."""
-    total = len(log.splitlines())
-    stripped = [
-        (n, TIMESTAMP_RE.sub("", line)[:LINE_CAP]) for n, line in enumerate(log.splitlines(), 1)
-    ]
-    found = error_lines(log, MAX_ERROR_LINES)
-    if found:
-        anchors = found[:ERROR_REGIONS]
+    lines = log.splitlines()
+    total = len(lines)
+    anchors = _error_anchors(lines, failed_step_windows)
+    if anchors:
         regions = []
-        for n, _ in anchors:
+        for n in anchors:
             start = max(n - CONTEXT, 1)
             end = min(n + CONTEXT, total)
             if regions and start <= regions[-1][1] + 1:
@@ -50,6 +73,7 @@ def reduce_log(log: str) -> str:
     for n in picked:
         if previous and n > previous + 1:
             out.append(f"    ...  ({previous + 1}-{n - 1} omitted)")
-        out.append(f"{n:>7}  {stripped[n - 1][1]}")
+        line = TIMESTAMP_RE.sub("", lines[n - 1])[:LINE_CAP]
+        out.append(f"{n:>7}  {line}")
         previous = n
     return "\n".join(out)

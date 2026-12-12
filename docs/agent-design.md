@@ -11,20 +11,19 @@ Companion to `docs/projet-expertise-flaky-agent-context.md` (project-wide contex
 sample.csv (197 failed jobs)
       │
       ▼
- case.py        load_case(job_id): log + failed steps + attempt history + rerun stats
-      │         + commit files, all from the crawler's Store (nothing fetched live)
+ case.py        load_case(job_id): failed step data, prior comparable outcomes,
+      │         commit files and log from the crawler's Store
       ▼
- reduce.py      deterministic log extract: error regions + end of log, real line numbers
+ reduce.py      numbered error regions around the failed step and the end of the log
       │
       ▼
  prompt.py      system prompt (labeling rules + taxonomy) + user prompt (the case)
       │
       ▼
  llm.py         one OpenAI-compatible chat call (OpenRouter by default), temperature 0
-      │         + one repair round when the JSON verdict breaks taxonomy.check()
+      │         + one repair round for invalid JSON or a rejected verdict
       ▼
- diagnose.py    verdict dict: is_flaky, category, root_cause, action, justification,
-      │         evidence (line, quote), uncertain, note
+ diagnose.py    verdict, category, cause and action, with quotes checked against the log
       ▼
  prelabel.py    labels/draft.csv (same columns as the annotators' files) + token usage per
                 job, for Alae/Omar to review and for the RQ4 cost model
@@ -64,21 +63,19 @@ not needed: the GitHub Action integration calls a Python CLI from a composite ac
 
 ### D3 — Deterministic log reducer, no LLM in the reduction step
 
-The same log always produces the same extract: error regions (first ~8 error lines ±3
-context lines, merged) plus the last 40 lines, hard-capped at 400 lines, each line truncated
-to 300 chars, real 1-based line numbers kept. Deterministic because: (a) RQ4 needs stable
-token counts across runs; (b) the single-pass diagnosis stays reproducible at temperature 0;
-(c) cost is bounded by construction, whatever the log size (logs up to 5 MB were observed).
-An LLM-based reducer would be more selective but non-reproducible and self-costing; it can
-be a later comparison configuration, not the default.
+The reducer keeps windows around early and late errors in the failed step when step times
+are available. Without usable step errors it samples early and late errors across the job.
+The extract also includes the tail and keeps original line numbers. Limits on line count
+and length bound the input size for RQ4. The same log and step metadata yield the same extract.
 
 ### D4 — Evidence = the first failed attempt only
 
-The guide says a job is labeled from the log of its **first failed attempt** — the only log
-available when the failure happens, before any rerun. The agent follows the same rule: it
-diagnoses the job `sample.csv` points at (already the first failed attempt) and sees the
-attempt history (conclusions, rerun delays) as context, never as evidence. This keeps a
-verdict and a hand label comparable (RQ2/RQ3).
+The guide uses the first failed attempt as the diagnostic target. The agent knows the log
+and commit of the job identified in `sample.csv`. The history includes up to five archived
+outcomes of the same workflow and job name from other runs, strictly before the target
+job finished.
+The crawler may have incomplete job history. Rerun statistics from the target run are
+available to the evaluator and excluded from the model input.
 
 ### D5 — Verdict schema = the annotators' CSV columns
 
@@ -93,11 +90,10 @@ lower to "uncertain" instead (context doc, section 5).
 
 ### D6 — One repair round, then fail loudly
 
-When the reply is not valid JSON or breaks `taxonomy.check()`, the exact violations are sent
-back for one retry. One round because malformed output is common with strict schemas and a
-retry is cheap; capping at one (instead of looping) means a persistently bad output raises
-instead of silently biasing the dataset. In the batch run (`prelabel.py`) a job that still
-fails is recorded as an error row and the run continues.
+The validator checks the output fields and matches quotations to the log extract. For
+invalid JSON or a rejected verdict, the client sends the violations back for one correction.
+In the batch run (`prelabel.py`), a second rejection is recorded as an error row and the
+run continues.
 
 ### D7 — The v0 agent doubles as the pre-labeler
 

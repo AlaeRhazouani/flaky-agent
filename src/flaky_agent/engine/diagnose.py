@@ -36,6 +36,8 @@ class Diagnosis:
 
 def parse_verdict(text: str) -> dict:
     """The JSON object in a reply, tolerating markdown fences or stray prose around it."""
+    if not isinstance(text, str):
+        raise DiagnosisError("reply did not contain text")
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end <= start:
         raise DiagnosisError(f"no JSON object in the reply: {text[:200]!r}")
@@ -45,19 +47,28 @@ def parse_verdict(text: str) -> dict:
         raise DiagnosisError(f"reply is not valid JSON: {exc}: {text[:200]!r}") from exc
 
 
+def _validate_reply(text: str, log_lines: set[str]) -> tuple[dict, list[str]]:
+    try:
+        verdict = parse_verdict(text)
+    except DiagnosisError as exc:
+        return {}, [str(exc)]
+    return verdict, check(verdict, log_lines=log_lines)
+
+
 def diagnose(store: Store, client: LLMClient, case: Case) -> Diagnosis:
+    reduced_log = reduce_log(case.log, failed_step_windows=case.failed_step_windows)
+    log_lines = set(reduced_log.splitlines())
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_prompt(case, reduce_log(case.log))},
+        {"role": "user", "content": user_prompt(case, reduced_log)},
     ]
     reply = client.complete(messages)
     usage = reply.usage
-    verdict = parse_verdict(reply.text)
-    errors = check(verdict)
+    verdict, errors = _validate_reply(reply.text, log_lines)
     if errors:
-        # One repair round: the model sees exactly which taxonomy rules it broke.
+        # A malformed reply and a broken verdict both get one repair attempt.
         messages += [
-            {"role": "assistant", "content": reply.text},
+            {"role": "assistant", "content": reply.text or ""},
             {"role": "user", "content":
                 f"Your answer breaks the rules: {'; '.join(errors)}. "
                 "Return the corrected JSON object only."},
@@ -65,8 +76,7 @@ def diagnose(store: Store, client: LLMClient, case: Case) -> Diagnosis:
         reply = client.complete(messages)
         usage = Usage(usage.prompt_tokens + reply.usage.prompt_tokens,
                       usage.completion_tokens + reply.usage.completion_tokens)
-        verdict = parse_verdict(reply.text)
-        errors = check(verdict)
+        verdict, errors = _validate_reply(reply.text, log_lines)
         if errors:
             raise DiagnosisError(f"verdict still invalid after repair: {'; '.join(errors)}")
     return Diagnosis(verdict=verdict, usage=usage, model=reply.model)
