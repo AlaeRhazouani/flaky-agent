@@ -21,6 +21,8 @@ flaky-select = "flaky_agent.data.selection:main"
 flaky-show = "flaky_agent.data.show:main"
 flaky-sample = "flaky_agent.data.sample:main"
 flaky-reruns = "flaky_agent.data.reruns:main"
+flaky-diagnose = "flaky_agent.engine.diagnose:main"
+flaky-prelabel = "flaky_agent.engine.prelabel:main"
 
 [dependency-groups]
 dev = [

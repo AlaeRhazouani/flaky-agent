@@ -144,6 +144,11 @@ class Store:
     def job(self, job_id: int) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
 
+    def run(self, repo: str, run_id: int) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM runs WHERE repo = ? AND run_id = ?", (repo, run_id)
+        ).fetchone()
+
     def log_path(self, repo: str, job_id: int) -> Path:
         return self.data_dir / "logs" / _slug(repo) / f"{job_id}.log.gz"
 
@@ -175,6 +180,13 @@ class Store:
             (repo, sha, "ok" if commit is not None else "missing"),
         )
         self.conn.commit()
+
+    def read_commit(self, repo: str, sha: str) -> dict[str, Any] | None:
+        """The commit JSON saved by save_commit, or None when missing or never collected."""
+        path = self.data_dir / "commits" / _slug(repo) / f"{sha}.json"
+        if not path.exists():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
 
     def jobs_by_attempt(self) -> list[sqlite3.Row]:
         """All jobs, ordered so that each (repo, run, job name) lists its attempts in order."""

@@ -60,6 +60,19 @@ uv run flaky-crawl --projects config/projects.txt              # daily, 30-day l
 - Automatic labels (`flaky_agent.data.labels`): **flaky** if the job failed and succeeded across attempts of the same run, **not_flaky** if it failed on every attempt (at least 2), **unknown** if it failed once and was never rerun. Cause and action labels are added by hand.
 - Reruns caused by maintainer approval (first-time contributors' PRs) have no jobs in attempt 1, so they are not counted as flaky.
 
+## Agent (Block 3, v0)
+
+One LLM call per job: deterministic log extract + commit diff + attempt history in, strict-JSON verdict out (`is_flaky`, category, root cause, action, justification with quoted log lines). Design decisions and their reasons: [`docs/agent-design.md`](docs/agent-design.md).
+
+```bash
+cp .env.example .env          # fill LLM_API_KEY and LLM_MODEL (any OpenAI-compatible API)
+uv run flaky-diagnose 116754607629   # one job's verdict, to try prompts and models
+uv run flaky-prelabel                # draft labels for the whole sample -> labels/draft.csv
+uv run flaky-prelabel --limit 5      # smoke run; resumable, safe to interrupt
+```
+
+`labels/draft.csv` uses the annotators' own columns first (`job_id, repo, category, root_cause, action, uncertain, note`), so reviewing a draft is editing cells, not annotating from scratch. Token usage per job lands in `labels/prelabel_usage.csv` for the cost model (RQ4). Needs the crawled `data/` directory of the machine that ran the crawler.
+
 ## References
 
 - Ge, W., & Zhang, C. (2026). *Understanding and Detecting Flaky Builds in GitHub Actions*. arXiv:2602.02307.

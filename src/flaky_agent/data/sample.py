@@ -1,6 +1,6 @@
 """Draw the jobs to label by hand, from the test projects (see docs/labeling-guide.md).
 
-    flaky-sample --annotators alae ismail
+    flaky-sample --annotators alae omar
 
 Every flaky job is taken up to a cap per project, so that one busy project can't fill the sample;
 not_flaky jobs are drawn under the same cap. Some jobs go to both annotators, to compute kappa;
