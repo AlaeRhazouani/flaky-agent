@@ -144,6 +144,24 @@ class Store:
     def job(self, job_id: int) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
 
+    def failed_sibling(self, job_id: int, name: str) -> int | None:
+        """Resolve a unique archived job from the same attempt, completed before its summary."""
+        rows = self.conn.execute(
+            """
+            SELECT sibling.job_id
+            FROM jobs AS target
+            JOIN jobs AS sibling
+              ON sibling.repo = target.repo AND sibling.run_id = target.run_id
+             AND sibling.run_attempt = target.run_attempt
+            WHERE target.job_id = ? AND sibling.name = ? AND sibling.job_id <> target.job_id
+              AND sibling.conclusion IN ('failure', 'timed_out')
+              AND julianday(sibling.completed_at) <= julianday(target.completed_at)
+            LIMIT 2
+            """,
+            (job_id, name),
+        ).fetchall()
+        return rows[0]["job_id"] if len(rows) == 1 else None
+
     def run(self, repo: str, run_id: int) -> sqlite3.Row | None:
         return self.conn.execute(
             "SELECT * FROM runs WHERE repo = ? AND run_id = ?", (repo, run_id)

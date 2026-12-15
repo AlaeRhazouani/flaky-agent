@@ -7,6 +7,7 @@ client is real, the endpoint returns canned chat-completions JSON.
 import csv
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
@@ -328,6 +329,55 @@ def test_diagnose_resolves_numbered_citations_from_the_log(store_case):
         client.close()
     assert result.verdict["evidence"] == VERDICT["evidence"]
     assert result.usage.prompt_tokens == 100
+
+
+def test_aggregate_abstains_without_source_or_model(store_case):
+    case, store = store_case
+    summary = replace(
+        case, log="##[error]Failed or cancelled jobs: test", failed_steps=["Check results"],
+    )
+    result = diagnose(store, None, summary)
+
+    assert result.verdict["is_flaky"] == "uncertain"
+    assert not check(result.verdict)
+    assert result.verdict["evidence"] == [
+        {"line": 1, "quote": "##[error]Failed or cancelled jobs: test"},
+    ]
+    assert result.usage.total_tokens == 0
+
+
+def test_aggregate_uses_unique_earlier_failed_source(store_case):
+    case, store = store_case
+    summary = replace(
+        case, log="##[error]Failed or cancelled jobs: test", failed_steps=["Check results"],
+    )
+    store.upsert_job(REPO, base_job(13, 1, 1, "test", "failure") | {
+        "completed_at": "2026-10-01T10:19:00Z",
+    }, "ok")
+    store.upsert_job(REPO, base_job(14, 1, 2, "test", "failure") | {
+        "completed_at": "2026-10-01T10:10:00Z",
+    }, None)
+    store.save_log(REPO, 13, LOG.encode())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        messages = json.loads(request.content)["messages"]
+        assert "Could not transfer artifact" in messages[-1]["content"]
+        assert "Failed or cancelled jobs" not in messages[-1]["content"]
+        return llm_reply(json.dumps(VERDICT))
+
+    client = LLMClient("fake/model", api_key="k", transport=httpx.MockTransport(handler))
+    try:
+        result = diagnose(store, client, summary)
+        assert result.verdict["is_flaky"] == "flaky"
+        assert "source job 13" in result.verdict["note"]
+
+        store.conn.execute(
+            "UPDATE jobs SET completed_at = ? WHERE job_id = ?",
+            ("2026-10-01T10:21:00Z", 13),
+        )
+        assert diagnose(store, None, summary).verdict["is_flaky"] == "uncertain"
+    finally:
+        client.close()
 
 
 def test_diagnose_gives_up_after_one_repair(store_case):

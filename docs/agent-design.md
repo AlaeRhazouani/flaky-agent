@@ -88,6 +88,13 @@ anything is written. `is_flaky` is tri-state — `flaky / not_flaky / uncertain`
 errors are asymmetric: saying "flaky" wrongly is the dangerous error, so weak evidence must
 lower to "uncertain" instead (context doc, section 5).
 
+A job with one failed step can explicitly report another job's failure in its log. For the
+`Failed or cancelled jobs:` annotation, the engine looks up a unique failed job with the
+reported name in the same run and attempt. It uses only sources completed by the summary
+job's cutoff and identifies the source of quoted lines in the verdict note. If the source
+is unavailable or itself a summary, the engine returns `uncertain` locally without calling
+the model.
+
 ### D6 — One repair round, then fail loudly
 
 The model cites original log line numbers. The engine retrieves the corresponding quotes

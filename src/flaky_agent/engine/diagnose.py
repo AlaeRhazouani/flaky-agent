@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from flaky_agent.data.show import TIMESTAMP_RE
 from flaky_agent.data.storage import Store
-from flaky_agent.engine.case import Case, load_case
+from flaky_agent.engine.case import Case, MissingEvidence, load_case
 from flaky_agent.engine.llm import LLMClient, Usage
 from flaky_agent.engine.prompt import SYSTEM_PROMPT, user_prompt
 from flaky_agent.engine.reduce import reduce_log
@@ -62,7 +64,64 @@ def _validate_reply(text: str, log_lines: dict[int, str]) -> tuple[dict, list[st
     return verdict, check(verdict, log_lines=log_lines)
 
 
-def diagnose(store: Store, client: LLMClient, case: Case) -> Diagnosis:
+SUMMARY_ERROR = re.compile(r"##\[error\]Failed or cancelled jobs:\s*(.+)")
+JOB_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
+def _forwarded_failure(case: Case) -> tuple[int, str, str] | None:
+    if len(case.failed_steps) != 1:
+        return None
+    for number, raw_line in reversed(list(enumerate(case.log.splitlines(), 1))):
+        line = TIMESTAMP_RE.sub("", raw_line)
+        match = SUMMARY_ERROR.fullmatch(line.strip())
+        if match:
+            return number, line, match[1].strip()
+    return None
+
+
+def diagnose(store: Store, client: LLMClient | None, case: Case) -> Diagnosis:
+    source = None
+    forwarded = _forwarded_failure(case)
+    if forwarded:
+        number, quote, name = forwarded
+        source_id = store.failed_sibling(case.job_id, name) if JOB_NAME.fullmatch(name) else None
+        if source_id is not None:
+            try:
+                source = load_case(store, source_id)
+            except MissingEvidence:
+                pass
+        if source is None or _forwarded_failure(source):
+            return Diagnosis(
+                verdict={
+                    "is_flaky": "uncertain",
+                    "category": "Other",
+                    "root_cause": "",
+                    "action": "",
+                    "justification": "This job reports another job's failure without its cause.",
+                    "evidence": [{"line": number, "quote": quote}],
+                    "uncertain": True,
+                    "note": f"Inspect the log of the reported job(s): {name}.",
+                },
+                usage=Usage(0, 0),
+                model="local-summary-check",
+            )
+
+    if client is None:
+        owned_client = LLMClient.from_env()
+        try:
+            result = _diagnose_with_model(owned_client, source or case)
+        finally:
+            owned_client.close()
+    else:
+        result = _diagnose_with_model(client, source or case)
+
+    if source is not None:
+        note = f"Evidence lines refer to source job {source.job_id} ({source.name})."
+        result.verdict["note"] = f"{note} {result.verdict['note']}".strip()
+    return result
+
+
+def _diagnose_with_model(client: LLMClient, case: Case) -> Diagnosis:
     reduced_log = reduce_log(case.log, failed_step_windows=case.failed_step_windows)
     log_lines = {}
     for row in reduced_log.splitlines():
@@ -99,13 +158,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     args = parser.parse_args(argv)
 
-    client = LLMClient.from_env()
     store = Store(args.data_dir)
     try:
-        result = diagnose(store, client, load_case(store, args.job_id))
+        result = diagnose(store, None, load_case(store, args.job_id))
     finally:
         store.close()
-        client.close()
     print(json.dumps(result.verdict, indent=2, ensure_ascii=False))
     print(f"{result.usage.prompt_tokens} + {result.usage.completion_tokens} tokens "
           f"({result.model})", file=sys.stderr)
