@@ -380,6 +380,52 @@ def test_aggregate_uses_unique_earlier_failed_source(store_case):
         client.close()
 
 
+@pytest.mark.parametrize(
+    ("history_present", "filename", "expected"),
+    [
+        (True, "app/build.gradle", "flaky"),
+        (False, "app/build.gradle", "uncertain"),
+        (True, "gradle/wrapper/gradle-wrapper.properties", "uncertain"),
+        (True, "missing-diff", "uncertain"),
+    ],
+)
+def test_fatal_wrapper_timeout_uses_only_available_context(
+    store_case, history_present, filename, expected,
+):
+    case, store = store_case
+    timeout = replace(
+        case,
+        log=(
+            '2026-07-31T19:48:24Z ##[error]Exception in thread "main" java.io.IOException: '
+            'Downloading from https://example.org/gradle.zip failed: timeout (10000ms)\n'
+            '2026-07-31T19:48:24Z     at org.gradle.wrapper.Install.forceFetch(Install.java:1)\n'
+        ),
+        files=[{"filename": filename}] if filename != "missing-diff" else [],
+        history=case.history if history_present else [],
+    )
+
+    result = diagnose(store, None, timeout)
+
+    assert result.verdict["is_flaky"] == expected
+    assert result.verdict["root_cause"] == "Request Timeout"
+    assert result.verdict["evidence"][0]["line"] == 1
+    assert result.usage.total_tokens == 0
+    assert not check(result.verdict)
+
+
+def test_incidental_timeout_still_uses_model(store_case):
+    case, store = store_case
+    incidental = replace(case, log=case.log + "A remote read timed out but was retried.\n")
+    client = LLMClient(
+        "fake/model", api_key="k",
+        transport=httpx.MockTransport(lambda _: llm_reply(json.dumps(VERDICT))),
+    )
+    try:
+        assert diagnose(store, client, incidental).model == "fake/model"
+    finally:
+        client.close()
+
+
 def test_diagnose_gives_up_after_one_repair(store_case):
     case, store = store_case
     calls = []

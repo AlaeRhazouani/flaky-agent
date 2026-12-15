@@ -20,6 +20,7 @@ from flaky_agent.data.show import TIMESTAMP_RE
 from flaky_agent.data.storage import Store
 from flaky_agent.engine.case import Case, MissingEvidence, load_case
 from flaky_agent.engine.llm import LLMClient, Usage
+from flaky_agent.engine.network import gradle_timeout_verdict
 from flaky_agent.engine.prompt import SYSTEM_PROMPT, user_prompt
 from flaky_agent.engine.reduce import reduce_log
 from flaky_agent.engine.taxonomy import check
@@ -106,14 +107,18 @@ def diagnose(store: Store, client: LLMClient | None, case: Case) -> Diagnosis:
                 model="local-summary-check",
             )
 
-    if client is None:
+    target = source or case
+    timeout = gradle_timeout_verdict(target)
+    if timeout is not None:
+        result = Diagnosis(timeout, Usage(0, 0), model="local-network-check")
+    elif client is None:
         owned_client = LLMClient.from_env()
         try:
-            result = _diagnose_with_model(owned_client, source or case)
+            result = _diagnose_with_model(owned_client, target)
         finally:
             owned_client.close()
     else:
-        result = _diagnose_with_model(client, source or case)
+        result = _diagnose_with_model(client, target)
 
     if source is not None:
         note = f"Evidence lines refer to source job {source.job_id} ({source.name})."

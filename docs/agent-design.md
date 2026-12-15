@@ -95,6 +95,12 @@ job's cutoff and identifies the source of quoted lines in the verdict note. If t
 is unavailable or itself a summary, the engine returns `uncertain` locally without calling
 the model.
 
+A fatal Gradle wrapper download timeout inside the failed step can be classified locally.
+The signal combines an explicit timeout for a remote distribution with a wrapper stack frame.
+The engine predicts `flaky` only when a comparable job succeeded earlier and the available
+diff shows no changes to the wrapper or workflows. Otherwise it reports `uncertain` with the
+network cause. Incidental network messages and mixed failures continue through the model.
+
 ### D6 — One repair round, then fail loudly
 
 The model cites original log line numbers. The engine retrieves the corresponding quotes
