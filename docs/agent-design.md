@@ -101,6 +101,11 @@ The engine predicts `flaky` only when a comparable job succeeded earlier and the
 diff shows no changes to the wrapper or workflows. Otherwise it reports `uncertain` with the
 network cause. Incidental network messages and mixed failures continue through the model.
 
+For a grouped test failure, the Maven check requires a causal artifact-resolution exception
+and a remote timeout for the same artifact. A single corroborated failure group yields
+`uncertain` with the network cause and a retry recommendation. The diagnosis cites both the
+group and the exception. A standalone transfer warning remains on the model path.
+
 ### D6 — One repair round, then fail loudly
 
 The model cites original log line numbers. The engine retrieves the corresponding quotes

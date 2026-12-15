@@ -413,6 +413,48 @@ def test_fatal_wrapper_timeout_uses_only_available_context(
     assert not check(result.verdict)
 
 
+@pytest.mark.parametrize(
+    ("marker", "transferred", "extra_failure", "expected"),
+    [
+        ("ExampleTest > start failure marker", "org.example:demo:jar:1", "", True),
+        ("ordinary test output", "org.example:demo:jar:1", "", False),
+        ("ExampleTest > start failure marker", "org.example:other:jar:1", "", False),
+        ("ExampleTest > start failure marker", "org.example:demo:jar:1",
+         "AnotherTest > assertion failure marker", False),
+    ],
+)
+def test_maven_timeout_requires_a_matching_cause_in_one_failed_test(
+    store_case, marker, transferred, extra_failure, expected,
+):
+    case, store = store_case
+    log = (
+        f"2026-07-31T19:48:24Z ##[group]{marker}\n"
+        "    Caused by: java.io.IOException: Error resolving artifact org.example:demo:jar:1: "
+        f"[Could not transfer artifact {transferred} from/to central "
+        "(https://repo.example.org/maven2/): Read timed out]\n"
+        "2026-07-31T19:48:24Z ##[endgroup]\n"
+    )
+    if extra_failure:
+        log += f"2026-07-31T19:48:25Z ##[group]{extra_failure}\n"
+    client = LLMClient(
+        "fake/model", api_key="k",
+        transport=httpx.MockTransport(
+            lambda _: llm_reply(json.dumps({**VERDICT, "evidence": [], "is_flaky": "uncertain",
+                                            "uncertain": True}))
+        ),
+    )
+    try:
+        result = diagnose(store, client, replace(case, log=log, history=[]))
+    finally:
+        client.close()
+    assert (result.usage.total_tokens == 0) is expected
+    if expected:
+        assert result.verdict["is_flaky"] == "uncertain"
+        assert result.verdict["root_cause"] == "Network Issue"
+        assert [item["line"] for item in result.verdict["evidence"]] == [1, 2]
+        assert not check(result.verdict)
+
+
 def test_incidental_timeout_still_uses_model(store_case):
     case, store = store_case
     incidental = replace(case, log=case.log + "A remote read timed out but was retried.\n")
