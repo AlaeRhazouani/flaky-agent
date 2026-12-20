@@ -277,6 +277,28 @@ def llm_reply(content: str) -> httpx.Response:
     })
 
 
+def test_llm_configured_output_budget_and_single_request(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "test")
+    monkeypatch.setenv("LLM_MODEL", "fake/model")
+    monkeypatch.setenv("LLM_MAX_OUTPUT_TOKENS", "320")
+    monkeypatch.setenv("LLM_MAX_RETRIES", "1")
+    monkeypatch.setenv("LLM_TIMEOUT", "110")
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        return httpx.Response(429, headers={"retry-after": "300"})
+
+    client = LLMClient.from_env(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(RuntimeError, match="after 1 attempts"):
+            client.complete([{"role": "user", "content": "test"}])
+    finally:
+        client.close()
+    assert len(calls) == 1
+    assert calls[0]["max_tokens"] == 320
+
+
 def test_parse_verdict_tolerates_fences():
     assert parse_verdict(f"Here you go:\n```json\n{json.dumps(VERDICT)}\n```\nDone.") == VERDICT
 

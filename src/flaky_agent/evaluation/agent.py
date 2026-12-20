@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from flaky_agent.data.storage import Store
 from flaky_agent.engine.case import MissingEvidence, load_case
 from flaky_agent.engine.diagnose import DiagnosisError, diagnose
-from flaky_agent.engine.llm import LLMError
+from flaky_agent.engine.llm import LLMError, request_limits_from_env
 
 REFERENCE_LABELS = {"flaky", "not_flaky", "unknown"}
 DECISIONS = {"flaky", "not_flaky"}
@@ -144,6 +144,7 @@ def configuration(sample: Path, data_dir: Path) -> dict:
         "engine_sha256": digest.hexdigest(),
         "data_dir": str(data_dir.resolve()),
         "llm_model": os.environ.get("LLM_MODEL"),
+        "llm_limits": request_limits_from_env(),
         "model_endpoint_sha256": hashlib.sha256(
             os.environ.get("LLM_BASE_URL", "").encode()
         ).hexdigest(),

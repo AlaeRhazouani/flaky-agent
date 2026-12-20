@@ -11,7 +11,10 @@ uv run python -m flaky_agent.evaluation.agent --sample labels/sample.csv --data-
 The report stores one result per job, its full verdict, known token counts, latency, and
 aggregate metrics. Interrupting a run leaves a checkpoint. Repeat the same command to
 resume it. Use a new output file for a new engine, model configuration, or sample.
-Use an immutable data snapshot for each experiment.
+Use an immutable data snapshot for each experiment. Optional environment variables
+`LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT` (seconds per HTTP request) and `LLM_MAX_RETRIES`
+(number of HTTP attempts) bound inference resources. These settings are recorded in the
+checkpoint configuration and must remain fixed for the whole evaluation.
 
 Coverage includes abstentions and technical errors in its denominator. Recall and F1
 count missed flaky references, including abstentions and errors. Accuracy on decisive
