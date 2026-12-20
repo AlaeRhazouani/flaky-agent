@@ -478,8 +478,10 @@ def test_diagnose_gives_up_after_one_repair(store_case):
 
     client = LLMClient("fake/model", api_key="k", transport=httpx.MockTransport(handler))
     try:
-        with pytest.raises(DiagnosisError, match="still invalid after repair"):
+        with pytest.raises(DiagnosisError, match="still invalid after repair") as failure:
             diagnose(store, client, case)
+        assert failure.value.usage.total_tokens == 300
+        assert failure.value.model == "fake/model"
     finally:
         client.close()
     assert len(calls) == 2

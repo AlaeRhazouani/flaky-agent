@@ -29,6 +29,11 @@ from flaky_agent.engine.taxonomy import check
 class DiagnosisError(Exception):
     """The model's reply never became a valid verdict, even after the repair round."""
 
+    def __init__(self, message: str, *, usage: Usage | None = None, model: str = ""):
+        super().__init__(message)
+        self.usage = usage
+        self.model = model
+
 
 @dataclass(frozen=True)
 class Diagnosis:
@@ -153,7 +158,10 @@ def _diagnose_with_model(client: LLMClient, case: Case) -> Diagnosis:
                       usage.completion_tokens + reply.usage.completion_tokens)
         verdict, errors = _validate_reply(reply.text, log_lines)
         if errors:
-            raise DiagnosisError(f"verdict still invalid after repair: {'; '.join(errors)}")
+            raise DiagnosisError(
+                f"verdict still invalid after repair: {'; '.join(errors)}",
+                usage=usage, model=reply.model,
+            )
     return Diagnosis(verdict=verdict, usage=usage, model=reply.model)
 
 
